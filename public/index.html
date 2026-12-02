@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#11151e"><title>Fun Rummy · Card Club</title>
+<link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script>
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="/"><span>♠</span> Fun<span class="gold">Rummy</span></a><nav aria-label="Game navigation"><button data-dialog="rules">How to play</button><button data-dialog="rewards">Weekly wheel</button><button data-dialog="shop" id="wallet" aria-label="Fun Coin shop">◉ <b id="coins">…</b> <span>＋</span></button></nav></div></header>
+<main>
+<section id="lobby">
+  <div class="hero"><div class="hero-copy"><div class="eyebrow">♠ &nbsp; THE ONLINE CARD CLUB</div><h1>Good hands.<br><em>Great company.</em></h1><p>Find your table and play a hand of classic 13-card rummy with friends online.</p><a class="primary" href="#tables">Explore tables</a></div>
+  <div class="art" aria-hidden="true"><div class="orbit"></div><div class="hero-card one">A<small>♠</small><strong>♠</strong></div><div class="hero-card two">K<small>♥</small><strong>♥</strong></div><div class="hero-card three">Q<small>♣</small><strong>♣</strong></div><i class="spark s1">✦</i><i class="spark s2">✧</i><i class="spark s3">✦</i></div></div>
+  <div class="section-title" id="tables"><div><h2>Choose your table</h2><p>Pick a Fun Coin stake to join players at the same level.</p></div><span class="table-info">2–8 players · Two decks</span></div>
+  <div id="stakes" class="stakes"></div>
+  <div class="reward-banner"><span class="reward-icon">✺</span><div><h2>Weekly wheel</h2><p id="spin-summary">Three free spins every week</p></div><button class="primary" data-dialog="rewards">Open wheel</button></div>
+</section>
+<section id="game" hidden>
+  <div class="section-title"><div><h2 id="table-title"></h2><p id="status"></p></div><button id="leave">Leave table</button></div>
+  <div class="felt"><div id="seats" class="seats"></div><div id="piles" class="piles"></div></div>
+  <div id="hand" class="hand"></div>
+  <div id="actions" class="actions" hidden><button id="auto-group">Auto-group by suit</button><button id="group">Group selected</button><button id="clear">Clear groups</button><button id="discard">Discard</button><button id="declare" class="primary">Declare</button></div>
+</section>
+<p id="error" role="status" hidden></p>
+</main>
+<footer><span>♠ FunRummy</span><a id="second-player" href="/?second-player" target="_blank" rel="noopener">Open second player</a><span>Fun Coins are for play and have no cash value.</span></footer>
+<dialog id="rules"><form method="dialog"><button class="close" aria-label="Close">×</button></form><h2>How to play</h2><ol><li>Choose a table stake. The table starts after 30 seconds if at least two players join.</li><li>Draw from the closed or open pile and discard one card. Jokers are drawn from the closed pile.</li><li>Arrange your 13 cards into sets and sequences of at least three. Sets use distinct suits of the same rank. Sequences use consecutive ranks of one suit.</li><li>To declare, make at least two sequences, including one pure sequence made without joker substitutions. Printed jokers and the displayed wild rank can substitute in other groups.</li><li>Group your cards, select the final discard, and declare. The winner takes the Fun Coin pot. Each turn lasts 45 seconds with a 30-second grace period. After your first miss, you have 30 seconds on later turns. Your third miss forfeits your seat and stake.</li></ol></dialog>
+<dialog id="rewards"><form method="dialog"><button class="close" aria-label="Close">×</button></form><h2>Weekly wheel</h2><p id="wheel-status" aria-live="polite"></p><div class="wheel-wrap"><span class="pointer" aria-hidden="true">▼</span><div id="wheel" class="wheel"></div></div><button id="spin" class="primary">Spin the wheel</button><p class="odds">Better luck next time 25% · 1,000 coins 68% · 5,000 coins 5% · 10,000 coins 2%</p></dialog>
+<dialog id="shop"><form method="dialog"><button class="close" aria-label="Close">×</button></form><h2>Fun Coin shop</h2><p>Purchases will be available when store billing is connected.</p><div id="packs"></div></dialog>
+</body>
+</html>
