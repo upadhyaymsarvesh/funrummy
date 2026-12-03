@@ -1,6 +1,6 @@
 FROM node:24-bookworm-slim
 WORKDIR /app
-COPY package.json server.js rummy.js ./
+COPY package.json server.js rummy.js accounts.js ./
 COPY public ./public
 RUN mkdir -p /data && chown node:node /data
 USER node

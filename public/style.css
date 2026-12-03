@@ -29,14 +29,14 @@
   font-size: clamp(.65rem, 1.5vw, .85rem);
   line-height: 1.1;
 }
-.seat:nth-child(1) { --seat-x: 50%; --seat-y: 100%; }
-.seat:nth-child(2) { --seat-x: 22%; --seat-y: 94%; }
-.seat:nth-child(3) { --seat-x: 0%; --seat-y: 50%; }
-.seat:nth-child(4) { --seat-x: 22%; --seat-y: 6%; }
-.seat:nth-child(5) { --seat-x: 50%; --seat-y: 0%; }
-.seat:nth-child(6) { --seat-x: 78%; --seat-y: 6%; }
-.seat:nth-child(7) { --seat-x: 100%; --seat-y: 50%; }
-.seat:nth-child(8) { --seat-x: 78%; --seat-y: 94%; }
+#seats [data-position="bottom"] { --seat-x: 50%; --seat-y: 100%; }
+#seats [data-position="bottom-left"] { --seat-x: 22%; --seat-y: 94%; }
+#seats [data-position="left"] { --seat-x: 0%; --seat-y: 50%; }
+#seats [data-position="top-left"] { --seat-x: 22%; --seat-y: 6%; }
+#seats [data-position="top"] { --seat-x: 50%; --seat-y: 0%; }
+#seats [data-position="top-right"] { --seat-x: 78%; --seat-y: 6%; }
+#seats [data-position="right"] { --seat-x: 100%; --seat-y: 50%; }
+#seats [data-position="bottom-right"] { --seat-x: 78%; --seat-y: 94%; }
 .seat.active { outline: none; }
 .seat-name { font-weight: 750; }
 .avatar {
@@ -157,8 +157,11 @@ body:has(#game:not([hidden])) main { padding-block: 10px 16px; }
 }
 .hand {
   --card-width: clamp(44px, 11vw, 62px);
-  --card-step: clamp(16px, 5.3vw, 35px);
+  --card-step: clamp(14px, calc((100vw - 122px) / 13), 35px);
+  --group-gap: clamp(4px, 1vw, 12px);
   flex-wrap: nowrap;
+  justify-content: safe center;
+  overflow-x: auto;
   gap: 0;
   margin: 0 0 8px;
   padding: 8px 0 2px;
@@ -174,6 +177,9 @@ body:has(#game:not([hidden])) main { padding-block: 10px 16px; }
   box-shadow: -2px 0 4px #25130435;
 }
 .hand .card + .card { margin-left: calc(var(--card-step) - var(--card-width)); }
+.hand .card.group-break { margin-left: var(--group-gap); }
+.hand .card[draggable="true"] { cursor: grab; user-select: none; }
+.hand .card[draggable="true"]:active { cursor: grabbing; }
 .hand .card.selected { border-color: #ef9c2a; }
 .card .hand-corner {
   position: absolute;
@@ -198,4 +204,42 @@ body:has(#game:not([hidden])) main { padding-block: 10px 16px; }
 @media (max-height: 640px) {
   body:has(#game:not([hidden])) .bar { min-height: 48px; }
   #game .felt { margin-block: 23px 31px; }
+}
+.account-form { display: grid; gap: .75rem; }
+#account-access { max-width: 470px; margin: 24px auto; padding: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
+.account-form h1, .account-form h2 { margin: 0 0 .4rem; }
+.account-form label, .profile-fields { display: grid; gap: .35rem; }
+.profile-fields { gap: .75rem; }
+.account-form input:not([type="radio"]), .account-form select {
+  max-width: 100%; padding: .55rem; font: inherit; color: inherit; background: #11151e; border: 1px solid var(--line); border-radius: 8px; color-scheme: dark;
+}
+.avatar-picker { border: 1px solid var(--line); border-radius: 8px; margin: 0; min-width: 0; }
+.avatar-picker label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.avatar-options { display: grid; gap: .4rem; margin-bottom: .65rem; }
+.avatar-options > div { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+.avatar-options > div > span { flex-basis: 100%; font-size: .8rem; color: var(--muted); }
+.avatar-options label { padding: .25rem; border: 1px solid var(--line); border-radius: 6px; }
+.avatar-options label:has(input:checked) { border-color: var(--gold); }
+.current-photo { display: block; width: 48px; height: 48px; border-radius: 50%; }
+.avatar > img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+#profile-error { color: #ff9a9a; margin: 0; }
+#profile { max-height: 90svh; overflow: auto; }
+.opening-piles { grid-template-columns: max-content; }
+#seats .opening-card {
+  position: absolute;
+  z-index: 1;
+  left: calc(50% + (var(--seat-x) - 50%) * .72);
+  top: calc(50% + (var(--seat-y) - 50%) * .62);
+  transform: translate(-50%,-50%);
+  width: clamp(24px, 5svh, 42px);
+  font-size: .66rem;
+}
+.opening-card .pile-pip { font-size: clamp(.85rem, 3svh, 1.65rem); }
+.opening-card.dealing { animation: deal-opening-card 520ms ease-out both; }
+@keyframes deal-opening-card {
+  from { left: 50%; top: 50%; opacity: 0; transform: translate(-50%,-50%) scale(.75); }
+  20% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .opening-card.dealing { animation: none; }
 }

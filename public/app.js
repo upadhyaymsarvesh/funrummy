@@ -14,7 +14,10 @@ if (tabGuest) {
 }
 let state;
 let busy = false;
+let requestFinished;
 let groups = [];
+let handOrder = [];
+let draggedCardId;
 const selected = new Set();
 let handKey;
 let round;
@@ -32,6 +35,11 @@ function button(text, fn) {
 }
 
 function report(error) {
+  if ($('profile').open) {
+    $('profile-error').textContent = error;
+    $('profile-error').hidden = false;
+    return;
+  }
   $('error').textContent = error;
   $('error').hidden = false;
   clearTimeout(errorTimer);
@@ -39,7 +47,12 @@ function report(error) {
 }
 
 async function request(action) {
-  if (busy) return false;
+  while (busy) {
+    if (!action) return false;
+    await requestFinished;
+  }
+  let finishRequest;
+  requestFinished = new Promise(resolve => { finishRequest = resolve; });
   busy = true;
   try {
     const headers = {};
@@ -53,7 +66,8 @@ async function request(action) {
       body:action ? JSON.stringify(action) : undefined
     });
     const newSession = response.headers.get('X-Funrummy-Session');
-    if (tabGuest && newSession) sessionStorage.setItem(tabSessionKey,newSession);
+    if (tabGuest && newSession === 'signed-out') sessionStorage.removeItem(tabSessionKey);
+    else if (tabGuest && newSession) sessionStorage.setItem(tabSessionKey,newSession);
     const data = await response.json();
     if (!data.stakes) throw new Error(data.error);
     state = data;
@@ -64,10 +78,22 @@ async function request(action) {
   } catch (error) {
     report(error.message || 'Check your connection.');
     return false;
-  } finally { busy = false; }
+  } finally {
+    busy = false;
+    finishRequest();
+  }
 }
 
 function render() {
+  const signedIn = Boolean(state.account);
+  $('account-access').hidden = signedIn;
+  for (const id of ['wallet','wheel-nav','profile-nav']) $(id).hidden = !signedIn;
+  if (!signedIn) {
+    $('lobby').hidden = true;
+    $('game').hidden = true;
+    $('profile').close();
+    return;
+  }
   $('coins').textContent = number.format(state.coins);
   $('spin-summary').textContent = state.spins + ' of 3 free spins available';
   $('spin').disabled = spinning || state.spins === 0;
@@ -88,10 +114,15 @@ function render() {
       $('packs').append(row);
     });
   }
+  const enteringTable = Boolean(state.table) && $('game').hidden;
   $('lobby').hidden = Boolean(state.table);
   $('game').hidden = !state.table;
   if (state.table) renderGame(state.table);
   else renderLobby();
+  if (enteringTable) {
+    if (location.hash === '#tables') history.replaceState(history.state,'',location.pathname+location.search);
+    window.scrollTo({top:0,behavior:'instant'});
+  }
 }
 
 let lobbyKey;
@@ -121,15 +152,21 @@ function renderLobby() {
 }
 
 let tableKey;
-const avatars = ['👩🏽','👨🏻','👩🏼‍🦱','👨🏾‍🦱','👩🏻‍🦰','👨🏼‍🦰','👩🏾‍🦱','👨🏽'];
+const avatars = ['👩🏻','👩🏽','👩🏼‍🦱','👩🏻‍🦰','👩🏾‍🦱','👨🏻','👨🏽','👨🏾‍🦱','👨🏼‍🦰','👨🏿'];
+const seatPositions = {
+  1: ['bottom'],
+  2: ['bottom','top'],
+  3: ['bottom','top-left','top-right'],
+  4: ['bottom','left','top','right'],
+  5: ['bottom','left','top-left','top-right','right'],
+  6: ['bottom','left','top-left','top','top-right','right'],
+  7: ['bottom','bottom-left','left','top-left','top-right','right','bottom-right'],
+  8: ['bottom','bottom-left','left','top-left','top','top-right','right','bottom-right']
+};
 
-function pileButton(label, card, action) {
-  const control = button('',action);
-  control.className = 'pile';
-  control.setAttribute('aria-label',card ? label+' · '+rank(card.rank)+' '+card.suit : label);
+function cardFace(card, closed = false) {
   const face = document.createElement('span');
   face.className = 'pile-card';
-  face.setAttribute('aria-hidden','true');
   if (card) {
     face.classList.add('pile-face');
     if (/[♥♦]/.test(card.suit)) face.classList.add('red');
@@ -140,47 +177,114 @@ function pileButton(label, card, action) {
     pip.className = 'pile-pip';
     pip.textContent = card.suit;
     face.append(corner,pip,corner.cloneNode(true));
-  } else face.classList.add(label === 'Closed deck' ? 'pile-back' : 'pile-empty');
+  } else face.classList.add(closed ? 'pile-back' : 'pile-empty');
+  return face;
+}
+
+function pileButton(label, card, action) {
+  const control = button('',action);
+  control.className = 'pile';
+  control.setAttribute('aria-label',card ? label+' · '+rank(card.rank)+' '+card.suit : label);
+  const face = cardFace(card,label === 'Closed deck');
+  face.setAttribute('aria-hidden','true');
   control.append(face,label);
   return control;
 }
 
+function animateSeatChanges(seats, previousPositions) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (const element of seats.querySelectorAll('[data-opening-key]')) {
+    const previous = previousPositions.get(element.dataset.openingKey);
+    if (!previous) continue;
+    const {left,top} = element.getBoundingClientRect();
+    element.animate([
+      {translate:`${previous.left-left}px ${previous.top-top}px`},
+      {translate:'0px 0px'}
+    ],{duration:540,easing:'ease-in-out'});
+  }
+}
+
+let previousPhase;
 function renderGame(table) {
   if (round !== table.id) {
     round = table.id;
     selected.clear();
     groups = [];
+    handOrder = [];
+    draggedCardId = undefined;
   }
   const key = JSON.stringify(table);
   if (key === tableKey) return;
   tableKey = key;
+  const openingDraw = table.phase === 'opening-draw';
+  const seating = table.phase === 'seating';
+  const opening = openingDraw || seating;
+  const direction = table.openingOrder ? -1 : 1;
+  const firstSeat = seating ? table.players.findIndex(player => !player.out) : -1;
+  const seats = $('seats');
+  const previousPositions = new Map();
+  if (seating && previousPhase === 'opening-draw') {
+    for (const element of seats.querySelectorAll('[data-opening-key]')) {
+      previousPositions.set(element.dataset.openingKey,element.getBoundingClientRect());
+    }
+  }
+  previousPhase = table.phase;
   $('table-title').textContent = number.format(table.stake)+' coin table';
   $('leave').textContent = table.phase === 'finished' ? 'Back to lobby' : 'Leave table';
   const mySeat = table.players.findIndex(player => player.me);
-  $('seats').replaceChildren(...Array.from({length:8},(_,position) => {
-    const index = (mySeat + position) % 8;
+  seats.replaceChildren(...seatPositions[table.players.length].flatMap((location,position) => {
+    const index = (mySeat + direction*position + table.players.length) % table.players.length;
     const player = table.players[index];
     const seat = document.createElement('div');
     seat.className = 'seat'+(player?.active?' active':'')+(player?.out?' out':'')+(player?.won?' won':'');
+    seat.dataset.position = location;
     const avatar = document.createElement('span');
     avatar.className = 'avatar';
     avatar.setAttribute('aria-hidden','true');
-    avatar.textContent = player ? avatars[index] : '♙';
+    if (player.bot) avatar.textContent = '🤖';
+    else if (typeof player.avatar === 'string') {
+      const photo = document.createElement('img');
+      photo.src = player.avatar;
+      photo.alt = '';
+      avatar.append(photo);
+    } else avatar.textContent = avatars[player.avatar ?? index];
     const timer = document.createElement('span');
     timer.className = 'seat-timer';
     timer.setAttribute('aria-hidden','true');
     avatar.append(timer);
     const detail = document.createElement('small');
-    detail.textContent = !player ? 'Available' : player.won ? 'Winner' : player.out ? 'Forfeited' : table.phase === 'waiting' ? 'Ready' : player.count+' cards';
+    detail.textContent = player.won ? 'Winner' : player.out ? 'Forfeited' : opening ? (index === firstSeat ? 'Plays first' : '') :
+      table.phase === 'waiting' ? 'Ready' : player.count+' cards';
     if (player?.missedTurns && !player.out && !player.won) detail.textContent += ' · '+player.missedTurns+' missed';
     const name = document.createElement('span');
     name.className = 'seat-name';
-    name.textContent = player?.me ? 'You' : player?.name || 'Empty seat';
+    name.textContent = player.me ? 'You' : player.name;
     seat.append(avatar,name,detail);
-    return seat;
+    if (!opening || !player.openingCard) return [seat];
+    seat.dataset.openingKey = 'seat-'+player.openingIndex;
+    const dealt = cardFace(player.openingCard);
+    dealt.classList.add('opening-card');
+    dealt.dataset.position = location;
+    dealt.dataset.openingKey = 'card-'+player.openingIndex;
+    dealt.setAttribute('role','img');
+    dealt.setAttribute('aria-label',player.name+' drew '+rank(player.openingCard.rank)+' '+player.openingCard.suit);
+    if (openingDraw) {
+      dealt.classList.add('dealing');
+      const elapsed = Math.max(0,Date.now()-timerOffset-table.openingStartedAt);
+      dealt.style.animationDelay = (player.openingIndex*220-elapsed)+'ms';
+    }
+    return [seat,dealt];
   }));
-  $('piles').replaceChildren();
-  if (table.phase !== 'waiting') {
+  const piles = $('piles');
+  piles.replaceChildren();
+  piles.classList.toggle('opening-piles',opening);
+  if (opening) {
+    const deck = cardFace(null,true);
+    deck.setAttribute('role','img');
+    deck.setAttribute('aria-label','Opening deck');
+    piles.append(deck);
+    if (previousPositions.size) animateSeatChanges(seats,previousPositions);
+  } else if (table.phase !== 'waiting' && table.wild) {
     const closed = pileButton('Closed deck',null,() => request({action:'draw',pile:'closed'}));
     const top = table.discard;
     const open = pileButton('Discard pile',top,() => request({action:'draw',pile:'open'}));
@@ -199,6 +303,11 @@ function renderGame(table) {
     celebrate();
   }
   const ids = new Set(table.hand.map(card => card.id));
+  handOrder = handOrder.filter(id => ids.has(id));
+  const ordered = new Set(handOrder);
+  const drawn = drawnCard(table);
+  handOrder.push(...sortHand(table.hand.filter(card => !ordered.has(card.id) && card !== drawn)).map(card => card.id));
+  if (drawn && !ordered.has(drawn.id)) handOrder.push(drawn.id);
   groups = groups.map(group => group.filter(id => ids.has(id))).filter(group => group.length);
   for (const id of selected) if (!ids.has(id)) selected.delete(id);
   renderHand();
@@ -212,30 +321,61 @@ function drawnCard(table) {
   return table.drawn && table.myTurn ? table.hand.at(-1) : undefined;
 }
 
+function groupsWithout(ids) {
+  return groups.map(group => group.filter(id => !ids.has(id))).filter(group => group.length);
+}
+
+function moveCard(id, target, after) {
+  if (id === undefined || id === target) return;
+  const sourceIndex = handOrder.indexOf(id);
+  const targetIndex = handOrder.indexOf(target);
+  if (sourceIndex < 0 || targetIndex < 0) return;
+  groups = groupsWithout(new Set([id]));
+  const targetGroup = groups.find(group => group.includes(target));
+  const offset = Number(after);
+  if (targetGroup) targetGroup.splice(targetGroup.indexOf(target) + offset,0,id);
+  handOrder.splice(sourceIndex,1);
+  handOrder.splice(handOrder.indexOf(target) + offset,0,id);
+  renderHand();
+}
+
 function renderHand() {
   const t = state.table;
-  const key = JSON.stringify([t.id,t.hand,groups,[...selected],t.phase,t.myTurn,t.drawn]);
+  const key = JSON.stringify([t.id,t.hand,handOrder,groups,[...selected],t.phase,t.myTurn,t.drawn]);
   if (key === handKey) return;
   handKey = key;
   const byId = new Map(t.hand.map(c => [c.id,c]));
-  const grouped = groups.flat();
   const drawn = drawnCard(t);
-  const cards = [...grouped.map(id => byId.get(id)),...sortHand(t.hand.filter(c => !grouped.includes(c.id)))]
-    .filter(card => card !== drawn);
-  if (drawn) cards.push(drawn);
-  $('hand').replaceChildren(...cards.map(card => {
-    const groupIndex = groups.findIndex(group => group.includes(card.id));
+  const cards = handOrder.map(id => byId.get(id));
+  const membership = cards.map(card => groups.findIndex(group => group.includes(card.id)));
+  const groupBreaks = membership.map((group,index) => index > 0 && group !== membership[index-1]);
+  $('hand').replaceChildren(...cards.map((card,index) => {
+    const groupIndex = membership[index];
     const element = button('',() => {
-      if (groupIndex !== -1) {
-        if (card === drawn) {
-          groups[groupIndex] = groups[groupIndex].filter(id => id !== card.id);
-          groups = groups.filter(group => group.length);
-          selected.add(card.id);
-        } else groups = groups.filter(group => !group.includes(card.id));
-      } else if (selected.has(card.id)) selected.delete(card.id);
+      if (selected.has(card.id)) selected.delete(card.id);
       else selected.add(card.id);
       renderHand();
     });
+    element.draggable = true;
+    element.ondragstart = event => {
+      draggedCardId = card.id;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain',String(card.id));
+    };
+    element.ondragend = () => { draggedCardId = undefined; };
+    element.ondragover = event => {
+      if (draggedCardId === undefined || draggedCardId === card.id) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+    };
+    element.ondrop = event => {
+      event.preventDefault();
+      const {left,width} = element.getBoundingClientRect();
+      const next = element.nextElementSibling;
+      const visibleWidth = next ? Math.min(width,next.getBoundingClientRect().left-left) : width;
+      moveCard(draggedCardId,card.id,event.clientX >= left + visibleWidth/2);
+      draggedCardId = undefined;
+    };
     const corner = document.createElement('span');
     corner.className = 'hand-corner';
     const value = document.createElement('b');
@@ -252,7 +392,8 @@ function renderHand() {
     pip.textContent = card.rank ? card.suit : jokerSymbol;
     element.append(corner,pip);
     element.className = ['card',/[♥♦]/.test(card.suit)&&'red',selected.has(card.id)&&'selected',
-      groupIndex !== -1 && 'grouped',card === drawn && 'new-card'].filter(Boolean).join(' ');
+      groupIndex !== -1 && 'grouped',groupBreaks[index] && 'group-break',
+      card === drawn && 'new-card'].filter(Boolean).join(' ');
     if (groupIndex !== -1) element.dataset.group = groupIndex;
     element.setAttribute('aria-label',rank(card.rank)+' '+card.suit+(joker && card.rank ? ', wild joker' : '')+
       (groupIndex !== -1 ? ', group '+(groupIndex+1) : '')+(card === drawn ? ', newly drawn' : ''));
@@ -260,11 +401,12 @@ function renderHand() {
     return element;
   }));
   $('actions').hidden = t.phase !== 'playing' || t.players.find(p=>p.me)?.out;
-  $('group').disabled = !selected.size || groups.length >= maxGroups;
+  $('group').disabled = !selected.size || groupsWithout(selected).length >= maxGroups;
   $('auto-group').disabled = !cards.length;
   $('clear').disabled = !groups.length && !selected.size;
   $('discard').disabled = !t.myTurn || !t.drawn || selected.size !== 1;
-  $('declare').disabled = $('discard').disabled || grouped.length !== 13 || groups.some(group => group.length < 3);
+  const declaration = groupsWithout(selected);
+  $('declare').disabled = $('discard').disabled || declaration.flat().length !== 13 || declaration.some(group => group.length < 3);
 }
 
 function renderClock() {
@@ -272,6 +414,7 @@ function renderClock() {
   if (!t) return;
   const now = Date.now() - timerOffset;
   const active = t.players.find(player => player.active);
+  const first = t.phase === 'seating' && t.players.find(player => !player.out);
   const grace = active && now >= t.turnEndsAt && t.turnEndsAt < t.deadline;
   const end = active && !grace ? t.turnEndsAt : t.deadline;
   const remaining = Math.max(0,(end - now)/1000);
@@ -287,7 +430,9 @@ function renderClock() {
     timer.style.setProperty('--timer-left',Math.min(1,remaining/duration)*100+'%');
     timer.textContent = seconds;
   }
-  const status = t.phase === 'waiting' ? 'Waiting for players · '+seconds+'s'
+  const status = t.phase === 'waiting' ? (t.players.length === 1 ? 'Waiting for players · Bot joins in ' : 'Waiting for players · ')+seconds+'s'
+    : t.phase === 'opening-draw' ? 'Drawing opening cards · Highest card plays first'
+    : first ? 'Seating players · '+(first.me ? 'You play first' : first.name+' plays first')
     : t.phase === 'finished' ? (t.won ? 'You won the hand!' : (t.players.find(p=>p.won)?.name || 'Another player')+' won the hand.')
     : (t.players.find(p=>p.me)?.out ? 'You forfeited this hand' : t.myTurn ? (t.drawn ? 'Your turn · Discard or declare' : 'Your turn · Draw a card')
     : 'Waiting for '+(active?.name || 'the next player'))+(grace ? ' · Grace period' : '')+' · '+seconds+'s';
@@ -309,12 +454,111 @@ function celebrate() {
 }
 
 document.querySelectorAll('[data-dialog]').forEach(element => {
-  element.onclick = () => $(element.dataset.dialog).showModal();
+  element.onclick = () => {
+    if (element.dataset.dialog === 'profile') fillProfile();
+    $(element.dataset.dialog).showModal();
+  };
 });
+
+for (const fields of document.querySelectorAll('.profile-fields')) {
+  fields.append($('profile-fields').content.cloneNode(true));
+  const options = fields.querySelector('.avatar-options');
+  for (const [heading,start] of [['Female avatars',0],['Male avatars',5]]) {
+    const row = document.createElement('div');
+    const title = document.createElement('span');
+    title.textContent = heading;
+    row.append(title);
+    for (let index = start; index < start+5; index++) {
+      const label = document.createElement('label');
+      const choice = document.createElement('input');
+      choice.type = 'radio';
+      choice.name = 'avatar';
+      choice.value = index;
+      choice.defaultChecked = index === 0;
+      choice.setAttribute('aria-label',heading.slice(0,-1)+' '+(index-start+1));
+      label.append(choice,avatars[index]);
+      row.append(label);
+    }
+    options.append(row);
+  }
+  fields.querySelector('[name="photo"]').onchange = event => {
+    if (event.target.files.length) fields.querySelector('[value="photo"]').checked = true;
+  };
+}
+
+function fillProfile() {
+  const form = $('profile-form');
+  form.reset();
+  const {username,gender,avatar,avatarSource} = state.account;
+  form.elements.username.value = username;
+  form.elements.gender.value = gender;
+  form.elements.avatar.value = avatar;
+  const photo = form.querySelector('.current-photo');
+  photo.hidden = avatar !== 'photo';
+  if (avatar === 'photo') photo.src = avatarSource;
+  $('profile-error').hidden = true;
+}
+
+async function avatarPhoto(file) {
+  if (file.size > 15*1024*1024) throw new Error('Choose a photo under 15 MB.');
+  let photo;
+  try { photo = await createImageBitmap(file); }
+  catch { throw new Error('Choose an image your browser can open, such as a JPEG or PNG.'); }
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 192;
+    const size = Math.min(photo.width,photo.height);
+    canvas.getContext('2d').drawImage(photo,(photo.width-size)/2,(photo.height-size)/2,size,size,0,0,192,192);
+    return canvas.toDataURL('image/jpeg',.83).split(',')[1];
+  } finally { photo.close(); }
+}
+
+function showRegistration(show) {
+  $('login-form').hidden = show;
+  $('register-form').hidden = !show;
+  $('error').hidden = true;
+}
+$('show-register').onclick = () => showRegistration(true);
+$('show-login').onclick = () => showRegistration(false);
+for (const action of ['login','register','profile']) {
+  const form = $(action+'-form');
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const submit = form.querySelector('button.primary');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    try {
+      const body = Object.fromEntries(new FormData(form));
+      const file = body.photo;
+      delete body.photo;
+      if (body.avatar === 'photo' && file.size) body.photo = await avatarPhoto(file);
+      else if (body.avatar !== undefined && body.avatar !== 'photo') body.avatar = Number(body.avatar);
+      if (await request({...body,action})) {
+        form.reset();
+        $('error').hidden = true;
+        if (action === 'profile') $('profile').close();
+        else showRegistration(false);
+      }
+    } catch (error) { report(error.message); }
+    finally { submit.disabled = false; }
+  };
+}
+$('logout').onclick = async () => {
+  if (await request({action:'logout'})) showRegistration(false);
+};
 $('leave').onclick = () => request({action:'leave'});
 $('group').onclick = () => {
-  if (!selected.size || groups.length >= maxGroups) return;
-  groups.push([...selected]);
+  const remaining = groupsWithout(selected);
+  if (!selected.size || remaining.length >= maxGroups) return;
+  const grouped = handOrder.filter(id => selected.has(id));
+  const groupedIds = new Set(remaining.flat());
+  const loose = handOrder.filter(id => !selected.has(id) && !groupedIds.has(id));
+  handOrder = [
+    ...grouped,
+    ...handOrder.filter(id => !selected.has(id) && (loose.length !== 1 || id !== loose[0])),
+    ...(loose.length === 1 ? loose : [])
+  ];
+  groups = [grouped,...remaining];
   selected.clear();
   renderHand();
 };
@@ -327,13 +571,14 @@ $('auto-group').onclick = () => {
     bySuit.get(suit).push(card.id);
   }
   groups = [...bySuit.values()];
+  handOrder = groups.flat();
   selected.clear();
   renderHand();
 };
 $('clear').onclick = () => { groups = []; selected.clear(); renderHand(); };
 for (const action of ['discard','declare']) {
   $(action).onclick = async () => {
-    if (await request({action,card:[...selected][0],groups})) {
+    if (await request({action,card:[...selected][0],groups:groupsWithout(selected)})) {
       selected.clear();
       if (state.table) renderHand();
     }
@@ -363,5 +608,5 @@ $('spin').onclick = async () => {
   },matchMedia('(prefers-reduced-motion: reduce)').matches?30:2450);
 };
 request();
-setInterval(() => request(),1200);
+setInterval(() => { if (!state || state.account) request(); },1200);
 setInterval(renderClock,100);
